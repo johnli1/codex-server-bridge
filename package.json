@@ -1,0 +1,18 @@
+{
+  "name": "codex-server-bridge",
+  "version": "0.1.0",
+  "private": false,
+  "description": "Interactive bridge between chat UX and codex app-server threads.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "codex-tasks": "scripts/codex_tasks.js",
+    "codex-ui-state": "scripts/codex_ui_state.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "check": "node --check scripts/codex_tasks.js && node --check scripts/codex_ui_state.js"
+  }
+}
