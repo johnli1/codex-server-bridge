@@ -4,8 +4,9 @@ Thanks for contributing to `codex-server-bridge`.
 
 ## Local setup
 
+This project intentionally has **zero npm dependencies**.
+
 ```bash
-npm install
 npm run check
 ```
 

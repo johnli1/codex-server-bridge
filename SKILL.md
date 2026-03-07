@@ -13,12 +13,14 @@ When the user asks things like:
 - "show my codex tasks"
 - "open task 2"
 - "watch task 3"
+- "start a codex task"
 - "refresh codex"
 - "codex ui on" / "codex ui off"
 - `/codex`
 - `/codex refresh`
 - `/codex next`
 - `/codex open <n>`
+- `/codex start <prompt>`
 
 Map intents to commands:
 
@@ -28,6 +30,7 @@ Slash command aliases:
 - `/codex next` => dashboard page 2 (threads 4-6)
 - `/codex open <n>` => open thread `<n>`
 - `/codex watch <n>` => watch thread `<n>`
+- `/codex start <prompt>` => create a new thread with `<prompt>`
 - `/codex transcript <n>` => export full transcript for thread `<n>`
 - `/codex reply <n> <text>` => reply to thread `<n>`
 - `/codex steer <n> <text>` => steer active turn in thread `<n>`
@@ -54,17 +57,22 @@ Slash command aliases:
   - `scripts/codex_tasks.js open --index <n> --session <session-key>`
 - If user provides explicit thread id, use `--thread-id`.
 
-3) **Reply to an existing thread (new turn)**
+3) **Start a new task**
+- Run:
+  - `scripts/codex_tasks.js start --prompt "<user prompt>" --session <session-key> --wait true --wait-timeout 180`
+- Use this when intent is to create a fresh Codex thread instead of replying to an existing one.
+
+4) **Reply to an existing thread (new turn)**
 - Run:
   - `scripts/codex_tasks.js reply --index <n> --session <session-key> --text "<user message>" --wait true --wait-timeout 180`
 - Use this when thread is idle/completed.
 
-4) **Steer an in-flight turn**
+5) **Steer an in-flight turn**
 - Run:
   - `scripts/codex_tasks.js steer --index <n> --session <session-key> --text "<user steer message>"`
 - Use this only while turn is active.
 
-5) **Watch task live**
+6) **Watch task live**
 - Run:
   - `scripts/codex_tasks.js watch --index <n> --session <session-key> --timeout 30`
 - Summarize stream in human language; do not dump noisy raw JSON unless user asks.
@@ -89,6 +97,8 @@ Always pass a stable session key (for Telegram direct chat use `telegram-<chat-i
 ## Telegram button mode (ON/OFF)
 
 - Maintain per-chat preference in `skills/codex-server-bridge/.state/ui-preferences.json`.
+- Ownership: this file is managed by the OpenClaw orchestrator layer (chat UI runtime), not by `scripts/codex_tasks.js` or `scripts/codex_ui_state.js`.
+- Contract: this skill may read/write `enabled` preference entries through orchestrator helpers, and should auto-heal malformed/missing entries to `enabled=true`.
 - Default mode for Telegram direct chats is `UI ON`.
 - `/codex` should render button UI whenever preference is missing/invalid by auto-healing to `enabled=true`.
 - `codex ui on`: return Codex dashboard using inline buttons.
@@ -108,8 +118,9 @@ Always pass a stable session key (for Telegram direct chat use `telegram-<chat-i
   - `codex:interrupt:<n>` -> explicit confirmation prompt, then run interrupt
 - Pending composer state helper:
   - `scripts/codex_ui_state.js set --chat <id> --mode <reply|steer|interrupt> --index <n>`
-  - `scripts/codex_ui_state.js get --chat <id>`
+  - `scripts/codex_ui_state.js get --chat <id>` (stale entries older than 10 minutes are ignored and auto-pruned)
   - `scripts/codex_ui_state.js clear --chat <id>`
+  - `scripts/codex_ui_state.js clear-stale [--chat <id>]`
 
 ## Defaults
 

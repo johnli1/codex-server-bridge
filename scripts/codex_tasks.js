@@ -15,6 +15,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
+import { createRequire } from 'node:module';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_WATCH_TIMEOUT_SEC = 120;
@@ -34,6 +35,8 @@ const PROBE_TEXT_PATTERNS = [
 ];
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+const { version: BRIDGE_VERSION = '0.0.0' } = require('../package.json');
 const STATE_DIR = path.resolve(SCRIPT_DIR, '../.state');
 const CODEX_SESSION_INDEX_PATH = process.env.CODEX_SESSION_INDEX
   ? path.resolve(process.env.CODEX_SESSION_INDEX)
@@ -647,7 +650,7 @@ class CodexAppServerClient {
       clientInfo: {
         name: 'openclaw_codex_bridge',
         title: 'OpenClaw Codex Bridge',
-        version: '0.2.0',
+        version: BRIDGE_VERSION,
       },
     });
 
