@@ -23,7 +23,7 @@ When the user asks things like:
 Map intents to commands:
 
 Slash command aliases:
-- `/codex` => dashboard refresh (same as `codex:refresh`, page 1)
+- `/codex` => dashboard refresh (same as `codex:refresh`, page 1) and should render inline-button UI by default
 - `/codex refresh` => dashboard refresh
 - `/codex next` => dashboard page 2 (threads 4-6)
 - `/codex open <n>` => open thread `<n>`
@@ -89,6 +89,8 @@ Always pass a stable session key (for Telegram direct chat use `telegram-<chat-i
 ## Telegram button mode (ON/OFF)
 
 - Maintain per-chat preference in `skills/codex-server-bridge/.state/ui-preferences.json`.
+- Default mode for Telegram direct chats is `UI ON`.
+- `/codex` should render button UI whenever preference is missing/invalid by auto-healing to `enabled=true`.
 - `codex ui on`: return Codex dashboard using inline buttons.
 - `codex ui off`: return plain text only.
 - Dashboard callbacks:

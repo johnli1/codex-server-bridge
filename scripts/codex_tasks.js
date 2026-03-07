@@ -24,6 +24,14 @@ const DEFAULT_ALLOWED_ROOTS = [process.cwd()];
 
 const VALID_APPROVAL_POLICIES = new Set(['untrusted', 'on-request', 'never']);
 const VALID_SANDBOX = new Set(['read-only', 'workspace-write', 'danger-full-access']);
+const PROBE_TEXT_PATTERNS = [
+  /^say\s+ok[.!]?$/i,
+  /^bridge[_\s-]*ok[.!]?$/i,
+  /^ui[_\s-]*reply[_\s-]*ok[.!]?$/i,
+  /^reply\s+only\s*:\s*(?:ui[_\s-]*reply[_\s-]*ok|bridge[_\s-]*ok|ok)$/i,
+  /^reply\s+exactly\s+with\s*:\s*(?:ok|bridge[_\s-]*ok)$/i,
+  /^reply\s+with\s+exactly\s+(?:ok|bridge[_\s-]*ok)$/i,
+];
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const STATE_DIR = path.resolve(SCRIPT_DIR, '../.state');
@@ -91,8 +99,9 @@ function usage() {
   console.log(`codex_tasks.js - Codex task bridge
 
 Usage:
-  codex_tasks.js list [--limit N] [--cursor TOKEN] [--cwd PATH] [--archived true|false]
-                      [--exclude-originators csv] [--session KEY] [--json]
+  codex_tasks.js list [--limit N] [--cursor TOKEN] [--scan-limit N] [--max-pages N]
+                      [--cwd PATH] [--archived true|false]
+                      [--exclude-originators csv] [--include-probes true|false] [--session KEY] [--json]
   codex_tasks.js read (--thread-id ID | --index N) [--include-turns true|false] [--session KEY] [--json]
   codex_tasks.js open (--thread-id ID | --index N) [--include-turns true|false] [--session KEY] [--json]
   codex_tasks.js turns (--thread-id ID | --index N) [--count N] [--full true|false] [--session KEY] [--json]
@@ -129,7 +138,12 @@ async function loadState(sessionKey) {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed?.entries)) return { sessionKey, entries: [] };
     return parsed;
-  } catch {
+  } catch (err) {
+    if (err?.code !== 'ENOENT') {
+      process.stderr.write(
+        `[codex_tasks] warning: could not load session state from ${statePath}; using fresh state. error=${err?.message || 'unknown'}\n`
+      );
+    }
     return { sessionKey, entries: [] };
   }
 }
@@ -201,6 +215,24 @@ function deriveTitleFromPreview(preview) {
 
   if (!title) title = 'Untitled thread';
   return short(title, 72);
+}
+
+function isLikelyProbeText(text) {
+  const normalized = String(text || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return false;
+  return PROBE_TEXT_PATTERNS.some((rx) => rx.test(normalized));
+}
+
+function isLikelyProbeThread(row) {
+  const originator = String(row?.originator || '').trim().toLowerCase();
+  if (originator === 'probe') return true;
+  if (originator !== 'openclaw_codex_bridge') return false;
+
+  const title = String(row?.title || '').trim();
+  const preview = String(row?.preview || '').trim();
+  return isLikelyProbeText(title) || isLikelyProbeText(preview);
 }
 
 async function loadThreadNameMap() {
@@ -514,6 +546,44 @@ async function assertCwdAllowed(cwdRaw) {
   return realCwd;
 }
 
+async function assertWritePathAllowed(outRaw) {
+  const requested = path.resolve(String(outRaw || ''));
+  const parentRequested = path.dirname(requested);
+
+  let realParent;
+  try {
+    realParent = await fs.realpath(parentRequested);
+  } catch {
+    throw new BridgeError('E_BAD_INPUT', `Output parent does not exist or is not accessible: ${parentRequested}`);
+  }
+
+  const roots = await resolveAllowedRoots();
+  const allowed = roots.some((root) => realParent === root || realParent.startsWith(`${root}${path.sep}`));
+  if (!allowed) {
+    throw new BridgeError('E_PATH_FORBIDDEN', 'Output path is outside allowed roots', {
+      outPath: requested,
+      resolvedParent: realParent,
+      allowedRoots: roots,
+    });
+  }
+
+  const safePath = path.join(realParent, path.basename(requested));
+
+  try {
+    const st = await fs.lstat(safePath);
+    if (st.isSymbolicLink()) {
+      throw new BridgeError('E_PATH_FORBIDDEN', 'Refusing to write to symlink output path', {
+        outPath: safePath,
+      });
+    }
+  } catch (err) {
+    if (err instanceof BridgeError) throw err;
+    // ENOENT is fine (new file).
+  }
+
+  return safePath;
+}
+
 function normalizeApprovalPolicy(raw) {
   const value = String(raw || 'on-request').trim();
   if (!VALID_APPROVAL_POLICIES.has(value)) {
@@ -651,6 +721,10 @@ class CodexAppServerClient {
     try {
       msg = JSON.parse(line);
     } catch {
+      const trimmed = String(line || '').slice(0, 200);
+      if (trimmed) {
+        process.stderr.write(`[codex_tasks] non-JSON line from app-server: ${trimmed}\n`);
+      }
       return;
     }
 
@@ -749,21 +823,57 @@ async function waitForTurnCompletion(client, threadId, turnId, waitTimeoutSec, o
 }
 
 async function cmdList(client, args, outputJson, sessionKey) {
-  const params = {};
-  if (args.limit !== undefined) params.limit = parseIntSafe(args.limit, 20);
-  if (args.cursor) params.cursor = String(args.cursor);
-  if (args.cwd) params.cwd = String(args.cwd);
-  if (args.archived !== undefined) params.archived = parseBool(args.archived, false);
+  const requestedLimitRaw = parseIntSafe(args.limit, 20);
+  const requestedLimit = Number.isInteger(requestedLimitRaw) && requestedLimitRaw > 0
+    ? Math.min(requestedLimitRaw, 500)
+    : 20;
 
-  const result = await client.requestWithRetry('thread/list', params);
+  const scanLimitRaw = parseIntSafe(args['scan-limit'], requestedLimit);
+  const scanLimit = Number.isInteger(scanLimitRaw) && scanLimitRaw > 0
+    ? Math.min(scanLimitRaw, 500)
+    : requestedLimit;
+
+  const maxPagesRaw = parseIntSafe(args['max-pages'], 1);
+  const maxPages = Number.isInteger(maxPagesRaw) && maxPagesRaw > 0
+    ? Math.min(maxPagesRaw, 50)
+    : 1;
+
+  const baseParams = {};
+  if (args.cwd) baseParams.cwd = await assertCwdAllowed(args.cwd);
+  if (args.archived !== undefined) baseParams.archived = parseBool(args.archived, false);
+
+  const allRows = [];
+  let fetchedPages = 0;
+  let cursor = args.cursor ? String(args.cursor) : null;
+  let nextCursor = null;
+
+  while (fetchedPages < maxPages) {
+    const params = {
+      ...baseParams,
+      limit: scanLimit,
+    };
+    if (cursor) params.cursor = cursor;
+
+    const page = await client.requestWithRetry('thread/list', params);
+    const pageRows = Array.isArray(page?.data) ? page.data : [];
+    allRows.push(...pageRows);
+
+    nextCursor = page?.nextCursor || null;
+    fetchedPages += 1;
+
+    if (!nextCursor) break;
+    cursor = String(nextCursor);
+  }
+
   const titleMap = await loadThreadNameMap();
-  const sortedRows = [...(result?.data || [])]
+  const sortedRows = [...allRows]
     .sort((a, b) => Number(b?.updatedAt || 0) - Number(a?.updatedAt || 0))
     .map((row) => ({
       ...row,
       title: titleMap.get(String(row?.id || '')) || deriveTitleFromPreview(row?.preview || ''),
     }));
 
+  const includeProbes = parseBool(args['include-probes'], false);
   const excludeOriginatorsRaw = args['exclude-originators']
     ? String(args['exclude-originators'])
     : '';
@@ -775,16 +885,33 @@ async function cmdList(client, args, outputJson, sessionKey) {
   );
 
   let finalRows = sortedRows;
-  if (excludeOriginators.size > 0) {
-    finalRows = [];
-    for (const row of sortedRows) {
-      const originator = await loadOriginatorByRolloutPath(row?.path);
-      if (originator && excludeOriginators.has(String(originator))) continue;
-      finalRows.push({ ...row, originator: originator || null });
-    }
+  if (excludeOriginators.size > 0 || !includeProbes) {
+    const rowsWithOriginator = await Promise.all(
+      sortedRows.map(async (row) => {
+        const originator = await loadOriginatorByRolloutPath(row?.path);
+        return { ...row, originator: originator || null };
+      })
+    );
+
+    finalRows = rowsWithOriginator.filter((row) => {
+      if (!row) return false;
+      if (row.originator && excludeOriginators.has(String(row.originator))) return false;
+      if (!includeProbes && isLikelyProbeThread(row)) return false;
+      return true;
+    });
   }
 
-  const sortedResult = { ...result, data: finalRows };
+  const trimmedRows = finalRows.slice(0, requestedLimit);
+  const hasLocalRemainder = finalRows.length > trimmedRows.length;
+  const effectiveNextCursor = nextCursor || (hasLocalRemainder ? '__local_more__' : null);
+
+  const sortedResult = {
+    data: trimmedRows,
+    nextCursor: effectiveNextCursor,
+    hasMore: Boolean(effectiveNextCursor),
+    fetchedPages,
+    scannedCount: allRows.length,
+  };
   const savedState = await saveState(sessionKey, sortedResult);
 
   if (outputJson) {
@@ -864,7 +991,7 @@ async function cmdTranscript(client, args, outputJson, sessionKey) {
   const threadId = pickThreadId(args, state);
   const fullText = parseBool(args.full, true);
   const requestedCount = args.count !== undefined ? normalizeTurnsCount(args.count, 20) : null;
-  const outPath = args.out ? path.resolve(String(args.out)) : null;
+  const outPath = args.out ? await assertWritePathAllowed(args.out) : null;
 
   const result = await client.requestWithRetry('thread/read', { threadId, includeTurns: true });
   const titleMap = await loadThreadNameMap();
