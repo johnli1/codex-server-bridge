@@ -87,11 +87,11 @@ The skill handles everything else.
 
 ## How It Works
 
-```
-┌──────────┐     JSON-RPC      ┌─────────────────┐     stdio     ┌─────────────┐
-│ Telegram │ ←→ OpenClaw Agent ←→ codex_tasks.js  ←→ codex app-server │
-│ (chat)   │     (skill)       │  (bridge CLI)    │              │  (local)    │
-└──────────┘                   └─────────────────┘              └─────────────┘
+```mermaid
+flowchart LR
+    TG[Telegram chat UI] <--> AGENT[OpenClaw agent\nSKILL.md contract]
+    AGENT <--> BRIDGE[codex_tasks.js\nbridge CLI]
+    BRIDGE <--> CODEX[codex app-server\nlocal process]
 ```
 
 The bridge speaks JSON-RPC over stdio to `codex app-server`, translates responses into chat-friendly UI with inline buttons, and maintains per-session state so thread indexes stay consistent across interactions.

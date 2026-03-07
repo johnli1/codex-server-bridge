@@ -4,6 +4,32 @@
   "private": false,
   "description": "Interactive bridge between chat UX and codex app-server threads.",
   "license": "MIT",
+  "author": "Jonathan Limon",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/johnli1/codex-server-bridge.git"
+  },
+  "homepage": "https://github.com/johnli1/codex-server-bridge#readme",
+  "bugs": {
+    "url": "https://github.com/johnli1/codex-server-bridge/issues"
+  },
+  "keywords": [
+    "codex",
+    "openclaw",
+    "json-rpc",
+    "telegram",
+    "cli",
+    "agent"
+  ],
+  "files": [
+    "scripts/",
+    "SKILL.md",
+    "references/",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md"
+  ],
   "type": "module",
   "bin": {
     "codex-tasks": "scripts/codex_tasks.js",

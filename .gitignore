@@ -1,2 +1,8 @@
 .state/
+node_modules/
 *.log
+.DS_Store
+*.swp
+*.swo
+*~
+.env
